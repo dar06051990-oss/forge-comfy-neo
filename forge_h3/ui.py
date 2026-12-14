@@ -9,6 +9,7 @@ from .contracts import AUDIO_SHIFT, DEFAULT_FRAMES, FPS, H3Error
 from .integration import checkpoint_info
 from .models import ROLE_LABELS, inspect_model
 from .ui_state import frame_view, preset_frame_view
+from . import forge_compat as fc
 
 COMPONENTS = {}
 NATIVE_CONTROLS = ("batch_size", "batch_count", "sampling", "scheduler", "cfg_scale")
@@ -166,8 +167,7 @@ class Panel:
                 # user is just browsing models and presets.
                 saved["native"] = [dict(config, value=value) for config, value in zip(defaults, values)]
                 if preset_value is not None:
-                    from modules_forge.presets import is_video
-                    saved["native"][0].update(preset_frame_view(is_video(preset_value), values[0]))
+                    saved["native"][0].update(preset_frame_view(fc.native_video(preset_value), values[0]))
             updates = [gr.update() for _ in native]
             frames = values[0]
             if active:
@@ -182,8 +182,8 @@ class Panel:
                     from .comfy_sampler_ui import available_choices, normalized_sampler, normalized_scheduler, h3_choices
                     samplers, schedulers = h3_choices(*available_choices())
                     mode = 'i2i' if self.is_img2img else 't2i'
-                    requested_sampler = normalized_sampler(getattr(shared.opts, f'h3_{mode}_sampler', 'res_multistep'))
-                    requested_scheduler = normalized_scheduler(getattr(shared.opts, f'h3_{mode}_scheduler', 'simple'))
+                    requested_sampler = normalized_sampler(fc.saved_sampling('h3', mode, 'sampler', 'res_multistep', opts=shared.opts))
+                    requested_scheduler = normalized_scheduler(fc.saved_sampling('h3', mode, 'scheduler', 'simple', opts=shared.opts))
                     updates[2] = gr.update(value=requested_sampler if requested_sampler in samplers else 'res_multistep')
                     updates[3] = gr.update(value=requested_scheduler if requested_scheduler in schedulers else 'simple')
                     updates[4] = gr.update(value=1.0)
