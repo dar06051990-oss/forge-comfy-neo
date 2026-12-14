@@ -1,0 +1,48 @@
+name: Publish Forge Comfy Neo v1.2.0
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-v1.2.0.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-v1.2.0
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_COMMIT: 91e0f0da0c5b17b2e19fa6264eb5e0f4f236b949
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 91e0f0da0c5b17b2e19fa6264eb5e0f4f236b949
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Validate source and compatibility
+        run: |
+          test "$(cat VERSION)" = '1.2.0'
+          python -m compileall -q forge_h3 scripts
+          python tests/compat_preview_checks.py
+      - name: Package clean source
+        run: |
+          git archive --format=zip --prefix=forge-comfy-neo/ "$RELEASE_COMMIT" > Forge-Comfy-Neo-v1.2.0.zip
+          sha256sum Forge-Comfy-Neo-v1.2.0.zip > SHA256SUMS.txt
+          awk 'NR==1 {next} /^## v1\.1\.0 / {exit} {print}' CHANGELOG.md > /tmp/release-notes.md
+      - name: Publish and verify release
+        run: |
+          if gh release view v1.2.0 --json url; then
+            echo 'Release already exists; no files or metadata overwritten.'
+          else
+            gh release create v1.2.0 Forge-Comfy-Neo-v1.2.0.zip SHA256SUMS.txt --target "$RELEASE_COMMIT" --title 'Forge Comfy Neo v1.2.0' --notes-file /tmp/release-notes.md
+          fi
+          gh release view v1.2.0 --json url,tagName,assets
