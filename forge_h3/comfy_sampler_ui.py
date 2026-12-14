@@ -111,7 +111,8 @@ def resolve_forge_sampling(sampler, scheduler, *, preset, mode, opts):
     default_scheduler = 'beta' if preset == 'comfy_anima' else 'simple'
 
     def preset_value(field, default, normalizer, supported):
-        saved = getattr(opts, f'{preset}_{mode}_{field}', default)
+        from .forge_compat import saved_sampling
+        saved = saved_sampling(preset, mode, field, default, opts=opts)
         selected = normalizer(saved)
         if selected not in supported:
             selected = default if default in supported else supported[0]
