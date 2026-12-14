@@ -8,8 +8,15 @@ callbacks still own all model/preset switching. No DOM option manipulation.
 from __future__ import annotations
 
 from functools import wraps
+import sys
+from pathlib import Path
+
+_ROOT = str(Path(__file__).resolve().parents[1])
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
 
 from modules import script_callbacks
+from forge_h3 import forge_compat as fc
 
 
 # Register a Comfy-specific ANIMA preset, keeping native Forge `anima` intact.
@@ -20,13 +27,14 @@ def _register_comfy_anima_preset(name="comfy_anima"):
     from modules import shared
     from modules_forge import presets
     from forge_h3.native.presets import _add_enum_member
-    if name in getattr(shared.cmd_opts, 'disable_preset', ()) or (name == 'comfy_anima' and 'anima' in getattr(shared.cmd_opts, 'disable_preset', ())):
+    if name in fc.disabled_arches(shared) or (name == 'comfy_anima' and 'anima' in fc.disabled_arches(shared)):
         return
     arch = _add_enum_member(presets.PresetArch, name)
-    source = presets.PresetArch.anima
-    for registry in (presets.SAMPLERS, presets.SCHEDULERS, presets.STEPS,
-                     presets.CFG, presets.SHIFT):
-        registry[arch] = registry[source]
+    source = getattr(presets.PresetArch, 'anima', None)
+    defaults = fc.preset_definition(name)['t2i']
+    for registry, field in ((presets.SAMPLERS, 'sampler'), (presets.SCHEDULERS, 'scheduler'),
+                            (presets.STEPS, 'step'), (presets.CFG, 'cfg'), (presets.SHIFT, 'shift')):
+        registry[arch] = registry.get(source, defaults[field])
     # Use Comfy's native lower-case sampler names for this preset. The vanilla
     # Forge ANIMA settings remain unchanged and continue using Forge labels.
     presets.SAMPLERS[arch] = 'euler' if name == 'h3_image' else 'er_sde'
@@ -57,25 +65,29 @@ def _register_comfy_anima_preset(name="comfy_anima"):
                         'choices': entries, 'allow_custom_value': False}
             shared.opts.add_option(key, info)
 
-_register_comfy_anima_preset()
-_register_comfy_anima_preset("h3_image")
-
-COMFY_PRESETS = {'h3': 'H3 Video', 'h3_image': 'H3 Image', 'comfy_anima': 'ANIMA'}
+COMFY_PRESETS = fc.COMFY_PRESETS
+_PRESET_API = fc.preset_api()
+if _PRESET_API == 'legacy':
+    try:
+        from modules import shared
+        from forge_h3.native import presets as h3_presets
+        if 'h3' not in fc.disabled_arches(shared):
+            h3_presets.register()
+        _register_comfy_anima_preset()
+        _register_comfy_anima_preset('h3_image')
+        print('[Comfy Neo] Legacy preset API detected')
+    except Exception as exc:
+        print(f'[Comfy Neo] Legacy preset registration unavailable: {exc}')
+elif _PRESET_API == 'json':
+    # The new Forge registry must be populated from on_ui_settings, not at import time.
+    script_callbacks.on_ui_settings(fc.register_json_presets)
+    print('[Comfy Neo] JSON preset API detected')
+else:
+    print('[Comfy Neo] Unsupported preset API; native Forge remains available')
 
 
 def _choices(shared, preset_names=None):
-    """Read the actual Forge preset registry, respecting Forge CLI filters."""
-    if preset_names is None:
-        from modules_forge.presets import PresetArch
-        preset_names = PresetArch.choices()
-    disabled = set(getattr(shared.cmd_opts, "disable_preset", ()) or ())
-    forge = [name for name in preset_names if name not in {'h3', 'comfy_anima', 'h3_image'} and name not in disabled]
-    if getattr(shared.cmd_opts, "sort_preset", False):
-        forge.sort()
-    comfy = [(label, name) for name, label in COMFY_PRESETS.items()
-             if name in preset_names and name not in disabled and not (name == 'comfy_anima' and 'anima' in disabled)]
-    return forge, comfy
-
+    return fc.preset_choices(shared, preset_names)
 
 def _select_engine(target, current, state, shared, preset_names=None):
     """Pure event logic: swap choices, remember selected value per engine.
@@ -108,109 +120,14 @@ def _select_engine(target, current, state, shared, preset_names=None):
 
 
 def _native_preset_components(main_entry):
-    """Same components/order as Forge's forge_main_entry output_targets.
-
-    Unlike the old DEV21 lookup in ui.COMPONENTS, these are obtained from the
-    source of truth used by native Forge's own preset callback.
-    """
-    component = main_entry.get_a1111_ui_component
-    return [
-        main_entry.ui_checkpoint,
-        main_entry.ui_vae,
-        main_entry.ui_forge_unet_dtype,
-        component('txt2img', 'Steps'),
-        component('txt2img', 'Hires steps'),
-        component('img2img', 'Steps'),
-        component('txt2img', 'sampler_name'),
-        component('img2img', 'sampler_name'),
-        component('txt2img', 'scheduler'),
-        component('img2img', 'scheduler'),
-        component('txt2img', 'Size-1'),
-        component('img2img', 'Size-1'),
-        component('txt2img', 'Size-2'),
-        component('img2img', 'Size-2'),
-        component('txt2img', 'CFG scale'),
-        component('txt2img', 'Hires CFG Scale'),
-        component('img2img', 'CFG scale'),
-        component('txt2img', 'Distilled CFG Scale'),
-        component('txt2img', 'Hires Distilled CFG Scale'),
-        component('img2img', 'Distilled CFG Scale'),
-        component('txt2img', 'Batch size'),
-        component('img2img', 'Batch size'),
-    ]
-
+    return fc.native_controls(main_entry)
 
 def _sampler_choices(controls):
-    """Create engine-scoped updates with an explicit value AND allowed choices.
-
-    Forge-only sampler labels must be restored whenever we leave Comfy ANIMA.
-    Never mutate c.choices: each browser session gets its own gr.update.
-    """
-    return {i: list(getattr(controls[i], 'choices', []) or []) for i in (6, 7, 8, 9)}
-
+    return {i: list(getattr(controls[i], 'choices', []) or [])
+            for i in fc.sampling_indices(len(controls))}
 
 def _apply_sampler_lists(preset_value, updates, originals, shared):
-    """Enhance Forge's per-preset updates with the correct Dropdown choices."""
-    import gradio as gr
-    from forge_h3.comfy_sampler_ui import available_choices
-
-    updates = list(updates)
-    if len(updates) != 22:
-        raise RuntimeError('Unexpected Forge preset control count; refusing partial update')
-    if preset_value in ('comfy_anima', 'h3', 'h3_image'):
-        try:
-            samplers, schedulers = available_choices()
-        except (OSError, SyntaxError, ValueError) as exc:
-            print('[Comfy Neo] Could not inspect Comfy sampler registry:', exc)
-            samplers, schedulers = ['er_sde', 'euler', 'res_multistep'], ['simple', 'beta']
-        # Both engines use the actual ComfyUI identifiers; H3 used to
-        # display Forge's title-case labels even though they were ignored.
-        from forge_h3.comfy_sampler_ui import normalized_sampler, normalized_scheduler
-        from forge_h3.comfy_sampler_ui import h3_choices, PIKA_SCHEDULE, PIKA_LABEL, PH3_SCHEDULE, PH3_LABEL
-        if preset_value == 'h3':
-            samplers, schedulers = h3_choices(samplers, schedulers)
-        if preset_value == "h3_image":
-            schedulers.append(PH3_SCHEDULE)
-        key_prefix = preset_value
-        choice_s = [(name, name) for name in samplers]
-        choice_c = [(PIKA_LABEL if name == PIKA_SCHEDULE else PH3_LABEL if name == PH3_SCHEDULE else name, name) for name in schedulers]
-        for idx, choices, suffix in (
-            (6, choice_s, 't2i_sampler'),
-            (7, choice_s, 'i2i_sampler'),
-            (8, choice_c, 't2i_scheduler'),
-            (9, choice_c, 'i2i_scheduler'),
-        ):
-            setting = f'{key_prefix}_{suffix}'
-            wanted = getattr(shared.opts, setting, None)
-            wanted = (normalized_sampler(wanted) if idx < 8 else normalized_scheduler(wanted))
-            allowed = {value for _, value in choices}
-            if wanted not in allowed:
-                fallback = ('res_multistep' if idx < 8 else 'simple') if preset_value == 'h3' else ('er_sde' if idx < 8 else 'beta')
-                if preset_value == 'h3_image':
-                    fallback = 'euler' if idx < 8 else 'simple'
-                wanted = fallback if fallback in allowed else choices[0][1]
-                print('[Comfy Neo] Invalid preset %s; using %s' % (setting, wanted))
-            updates[idx] = gr.update(choices=choices, value=wanted)
-        if preset_value == 'h3':
-            for scheduler_idx, sampler_idx, steps_idx, cfg_idx in ((8, 6, 3, 14), (9, 7, 5, 16)):
-                if updates[scheduler_idx].get('value') == PIKA_SCHEDULE:
-                    updates[sampler_idx] = gr.update(choices=choice_s, value='lcm')
-                    updates[steps_idx] = gr.update(value=6)
-                    updates[cfg_idx] = gr.update(value=1.0)
-        if preset_value == 'h3_image':
-            for si, sa, st, cf in ((8,6,3,14),(9,7,5,16)):
-                if updates[si].get('value') == PH3_SCHEDULE:
-                    updates[sa] = gr.update(choices=choice_s, value='er_sde')
-                    updates[st] = gr.update(value=8)
-                    updates[cf] = gr.update(value=1.0)
-    else:
-        for idx in (6, 7, 8, 9):
-            # The native callback knows the correct value for the selected Forge
-            # preset. It must be paired with original Forge choices in one event.
-            original_value = updates[idx].get('value') if isinstance(updates[idx], dict) else None
-            updates[idx] = gr.update(choices=originals[idx], value=original_value)
-    return updates
-
+    return fc.apply_sampler_lists(preset_value, updates, originals, shared)
 
 def _bind_preset_navigation():
     """Apply engine lists AND native preset fields in the same top-tab event.
@@ -237,7 +154,8 @@ def _bind_preset_navigation():
         raise RuntimeError('Comfy Neo: outer Forge tabs not found')
 
     controls = _native_preset_components(main_entry)
-    if len(controls) != 22 or any(c is None for c in controls):
+    fc.layout_for_count(len(controls))
+    if any(c is None for c in controls):
         raise RuntimeError('Comfy Neo: native Forge slider components not available')
     original_choices = _sampler_choices(controls)
     memory = gr.State(value={'engine': 'forge', 'forge': '', 'comfy': 'h3'})
@@ -254,6 +172,9 @@ def _bind_preset_navigation():
             # dimensions, sampler and scheduler, not only the top dropdown.
             values = main_entry.on_preset_change(selected)
             values = _apply_sampler_lists(selected, values, original_choices, shared)
+            if len(values) != len(controls):
+                raise RuntimeError('Comfy Neo: native preset control contract changed')
+            fc.sync_native_models(main_entry, selected, values)
             return [preset_update, state] + values
         return callback
 
@@ -269,19 +190,32 @@ def _bind_preset_navigation():
     # Clicking a preset within the same Comfy Neo tab also needs to swap
     # Dropdown choices, not just the Forge-prescribed values. The existing
     # native on_preset_change callback retains ownership of other widgets.
-    sampling_indices = (6, 7, 8, 9, 3, 5, 14, 16)
+    sampling_indices = fc.manual_indices(len(controls))
+    primary_indices = set(fc.sampling_indices(len(controls)))
     sampler_outputs = [controls[i] for i in sampling_indices]
-    def on_manual_selection(value, saved):
+    def remember_manual(value, saved):
         next_state = dict(saved or {})
         if next_state.get('engine') == 'comfy' and value in COMFY_PRESETS:
             next_state['comfy'] = value
+        elif next_state.get('engine') == 'forge' and value not in COMFY_PRESETS:
+            next_state['forge'] = value
+        return next_state
+
+    def on_manual_selection(value, saved):
+        next_state = remember_manual(value, saved)
         native = main_entry.on_preset_change(value)
         values = _apply_sampler_lists(value, native, original_choices, shared)
-        return [values[i] if i in (6, 7, 8, 9) or value in ('h3', 'h3_image') else gr.update() for i in sampling_indices] + [next_state]
+        return [values[i] if i in primary_indices or value in ('h3', 'h3_image') else gr.update()
+                for i in sampling_indices] + [next_state]
 
-    preset.change(fn=on_manual_selection, inputs=[preset, memory],
-                  outputs=sampler_outputs + [memory],
-                  queue=False, show_progress=False)
+    if _PRESET_API == 'json' and getattr(root, '_comfy_json_callback_bound', False):
+        # The actual Forge callback has already been adapted. Avoid a second model save.
+        preset.change(fn=remember_manual, inputs=[preset, memory], outputs=[memory],
+                      queue=False, show_progress=False)
+    else:
+        preset.change(fn=on_manual_selection, inputs=[preset, memory],
+                      outputs=sampler_outputs + [memory], queue=False, show_progress=False)
+
 
     root._comfy_engine_dev12_bound = True
     print('[Comfy Neo] Lazy model lifecycle: no unload on tab/preset/model selection')
@@ -406,7 +340,8 @@ def _install_lazy_native_generate_hooks():
                          (native_t2i, 'txt2img_upscale')):
         original = getattr(module, name, None)
         if original is None:
-            raise RuntimeError(f'Forge native Generate handler missing: {name}')
+            print(f'[Comfy Neo] Native handler unavailable: {name}')
+            continue
         if getattr(original, '_comfy_dev33_lazy_native', False):
             continue
 
@@ -425,15 +360,50 @@ def _install_lazy_native_generate_hooks():
 
 def _install_preset_hook():
     """Attach to Forge UI initialization without editing Forge's source."""
+    if _PRESET_API == 'unsupported':
+        return
     from modules_forge import main_entry
-    _install_lazy_native_generate_hooks()
-    existing = main_entry.forge_main_entry
+    try:
+        _install_lazy_native_generate_hooks()
+    except Exception as exc:
+        print(f'[Comfy Neo] Native Generate hand-off unavailable: {exc}')
+    existing = getattr(main_entry, 'forge_main_entry', None)
+    if not callable(existing):
+        print('[Comfy Neo] Native Forge UI entry point unavailable')
+        return
     if getattr(existing, "_comfy_dev12_wrapper", False):
         return
 
     @wraps(existing)
     def with_comfy_preset_scope(*args, **kwargs):
-        result = existing(*args, **kwargs)
+        # JSON Forge binds its own preset callback to dropdown.change and load.
+        # Adapt that same callback during binding so Comfy values and choices
+        # are returned atomically. Restore the module function afterwards.
+        original_callback = getattr(main_entry, 'on_preset_change', None)
+        adapted = None
+        root = None
+        if _PRESET_API == 'json' and callable(original_callback):
+            try:
+                from modules import shared
+                from gradio.context import Context
+                root = Context.root_block
+                controls = _native_preset_components(main_entry)
+                original_choices = _sampler_choices(controls)
+                @wraps(original_callback)
+                def adapted(value, *a, **kw):
+                    values = original_callback(value, *a, **kw)
+                    return _apply_sampler_lists(value, values, original_choices, shared)
+                main_entry.on_preset_change = adapted
+            except Exception as exc:
+                adapted = None
+                print(f'[Comfy Neo] JSON callback adaptation unavailable: {exc}')
+        try:
+            result = existing(*args, **kwargs)
+        finally:
+            if adapted is not None and main_entry.on_preset_change is adapted:
+                main_entry.on_preset_change = original_callback
+        if root is not None and adapted is not None:
+            root._comfy_json_callback_bound = True
         # A failure here should not prevent the entire Forge UI from loading.
         try:
             _bind_preset_navigation()
@@ -463,6 +433,9 @@ def create_comfy_engine_tab():
     from forge_h3.runtime_manager import runtime_state, create_install_screen
     installed, _reason = runtime_state()
     with gr.Blocks(analytics_enabled=False) as panel:
+        if _PRESET_API == 'unsupported':
+            gr.Markdown('Comfy Neo: this Forge build has an unsupported preset API. Native Forge remains available.')
+            return [(panel, 'Comfy Neo', 'comfy_engine')]
         if not installed:
             create_install_screen()
             return [(panel, "Comfy Neo", "comfy_engine")]
