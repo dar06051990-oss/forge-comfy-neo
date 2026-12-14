@@ -12,23 +12,30 @@ from modules import script_callbacks, scripts, shared
 
 from forge_h3 import integration, ui
 from forge_h3.native import compat
+from forge_h3 import forge_compat as fc
 
 ENABLED = False
+COMFY_UI_ENABLED = fc.preset_api() in ('legacy', 'json')
 
-_problems = compat.check()
-
-if _problems:
-    compat.report(_problems)
-else:
+# The private Comfy backend and the optional native H3 model loader are separate.
+# Retain tested legacy native support; do not install old loader monkeypatches
+# against the new JSON Forge API until that backend has been validated.
+if fc.preset_api() == 'legacy':
     try:
-        from forge_h3.native import patches
-
-        patches.apply()
-        ENABLED = True
+        _problems = compat.check()
+        if _problems:
+            print('[Comfy Neo] Optional native H3 unavailable; private Comfy UI remains enabled:')
+            for _problem in _problems:
+                print('[Comfy Neo]   - ' + _problem)
+        else:
+            from forge_h3.native import patches
+            patches.apply()
+            ENABLED = True
     except Exception:
-        print("[MiniMax H3] failed to enable, Forge Neo is unchanged:")
+        print('[Comfy Neo] Optional native H3 could not initialize:')
         traceback.print_exc()
-
+elif COMFY_UI_ENABLED:
+    print('[Comfy Neo] JSON Forge: private Comfy backend only; legacy native H3 hooks disabled')
 
 class Script(scripts.Script):
     sorting_priority = 10
@@ -38,7 +45,7 @@ class Script(scripts.Script):
         return "MiniMax H3"
 
     def show(self, is_img2img):
-        return scripts.AlwaysVisible if ENABLED else False
+        return scripts.AlwaysVisible if COMFY_UI_ENABLED else False
 
     def ui(self, is_img2img):
         self.panel = ui.Panel(is_img2img)
@@ -46,19 +53,24 @@ class Script(scripts.Script):
         return self.panel.inputs
 
     def before_process(self, p, output="Video", include_audio=True, audio_shift=3.0, *args):
-        integration.script_before_process(p, output, include_audio, audio_shift)
+        if ENABLED:
+            integration.script_before_process(p, output, include_audio, audio_shift)
 
     def process(self, p, *args):
-        integration.process(p)
+        if ENABLED:
+            integration.process(p)
 
     def process_before_every_sampling(self, p, *args, **kwargs):
-        integration.before_sampling(p, kwargs["noise"])
+        if ENABLED:
+            integration.before_sampling(p, kwargs["noise"])
 
     def post_sample(self, p, ps, *args):
-        integration.after_sampling(p)
+        if ENABLED:
+            integration.after_sampling(p)
 
     def postprocess(self, p, processed, *args):
-        integration.postprocess(p, processed)
+        if ENABLED:
+            integration.postprocess(p, processed)
 
 
 def settings():
