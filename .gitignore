@@ -44,3 +44,6 @@ runtime_recipe_backup_*/
 APPLY_RUNTIME_PATCH.bat
 apply_runtime_patch.py
 README-*-TEST.txt
+
+# Local backups created by the compatibility preview installer
+compat_source_backup_*/
