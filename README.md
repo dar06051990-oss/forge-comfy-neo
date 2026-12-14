@@ -1,8 +1,23 @@
 # Forge Comfy Neo
 
-**Version 1.1.0.** Windows, NVIDIA CUDA.
+**Version 1.2.0.** Windows, NVIDIA CUDA.
 
 The project keeps the familiar Forge Neo txt2img/img2img interface and runs a **separate, private, headless ComfyUI** for the supported architectures. It does **not** replace your normal Forge pipeline, Python or PyTorch.
+
+## Forge Neo compatibility
+
+Comfy Neo automatically detects the host's preset API instead of requiring a particular Forge or PyTorch version. It supports the legacy enum/registry API and the newer JSON registration API, including the respective 22- and 26-output preset callbacks.
+
+Validated by the project owner on Windows with an RTX 4070:
+
+| Host Forge | Host PyTorch | Confirmed Comfy Neo generation |
+| --- | --- | --- |
+| Neo 2.33 (legacy API) | 2.14.0+cu130 | ANIMA (including LoRA), H3 Image, H3 Video (including Pika H3 Flex) |
+| Neo 2.34 (JSON API) | 2.15.0+cu134 | ANIMA, H3 Image |
+
+The JSON API uses the private Comfy backend without the old native H3 loader hooks. On legacy Forge, the optional native H3 backend is retained when its original compatibility checks pass. Other Forge releases, unknown future preset APIs, original Forge and Forge Classic are not guaranteed compatible. This update does not replace the private ComfyUI runtime or change the host Python/PyTorch environment.
+
+If you manually applied the Compatibility Preview 1 patch, the source files may be locally modified. The built-in updater deliberately refuses to overwrite such changes. Close Forge, back up your extension, restore only the original source files from the preview's backup and remove the preview-added adapter, then update from Git. Keep your runtime and configuration.
 
 ## Install from Git — inside Forge
 
