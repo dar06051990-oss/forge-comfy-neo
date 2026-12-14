@@ -51,3 +51,10 @@ This is source-level validation, not an observed Windows/GPU end-to-end test.
 ## Stable package provenance
 
 Original source: `Forge-Comfy-Neo-v1.0.3-RC2-Git.zip`. All non-versioned runtime and generation Python files retain the original RC2 SHA-256 checksums; see `SOURCE_SHA256.json` for the stable archive.
+
+
+## v1.2.0 compatibility validation (2026-12-14)
+
+Source: Forge-Comfy-Neo-1.1.0-Compatibility-Preview-1.zip applied to main commit 520c72ecdfc615e9225133a00f9629b4834365af. The adapter blob is ad81ec235d099a3dc83c93f869a2c69f7c15ad83. Four existing Python sources were transformed using the archive's exact anchored replacement operations. All 14 standalone adapter tests passed again. No private runtime or dependency changes.
+
+The project owner supplied successful Windows/RTX 4070 logs for Neo 2.33 (legacy API, torch 2.14.0+cu130) and Neo 2.34 (JSON API, torch 2.15.0+cu134). Neo 2.33 completed H3 Video (including Pika H3 Flex), H3 Image and ANIMA with/without LoRA; Neo 2.34 completed ANIMA and H3 Image. Invalid dimensions and a non-recognized custom ANIMA encoder were rejected as expected by existing validators. H3 Video on Neo 2.34 and other untested workflows are not certified. The historical v1.0.3 checksums remain unchanged.
