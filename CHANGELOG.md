@@ -1,3 +1,11 @@
+## v1.2.0 (2026-12-14)
+
+- Integrate the tested Compatibility Preview 1 patch: detect legacy and JSON Forge Neo preset APIs automatically, register the private H3 Video, H3 Image and ANIMA architectures, and support both observed native preset callback layouts (22 and 26 outputs).
+- Keep separate native Forge and Comfy Neo presets, restore sampler/scheduler choices and synchronize model selection with the new JSON callback.
+- Preserve the optional native H3 loader on compatible legacy Forge; disable the legacy loader hooks on JSON Forge while retaining the private Comfy backend.
+- Unknown preset APIs are not claimed supported. No changes to the private ComfyUI runtime, host environment, model weights, generation workflows or dependency pins.
+- Validation: 14 offline adapter tests passed. Owner confirmed startup and generation on Neo 2.33 (PyTorch 2.14.0+cu130; ANIMA with and without LoRA, H3 Image, H3 Video and Pika H3 Flex) and Neo 2.34 (PyTorch 2.15.0+cu134; ANIMA and H3 Image). H3 Video on 2.34, all edit/reference modes and the return to native Forge generation are not yet confirmed by these logs.
+
 ## v1.1.0 (2026-11-26)
 
 - Add H3 Image text-to-image and reference-based Image Edit in the native Forge interface, including the P-H3-Image (P-Image-OSS) scheduler.
